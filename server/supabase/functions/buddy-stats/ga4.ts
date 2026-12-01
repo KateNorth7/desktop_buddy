@@ -57,6 +57,39 @@ type Row = {
   metricValues?: { value: string }[];
 };
 
+/** Converts a GA4 "YYYYMMDDHHmm" wall time in the property's time zone to ISO UTC. */
+export function zonedMinuteToIso(value: string, timeZone: string) {
+  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(value);
+  if (!m) return null;
+  const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  const offset = (at: number) => {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+        .formatToParts(new Date(at))
+        .map((p) => [p.type, p.value]),
+    );
+    return (
+      Date.UTC(
+        +parts.year,
+        +parts.month - 1,
+        +parts.day,
+        +parts.hour,
+        +parts.minute,
+      ) - at
+    );
+  };
+  const first = wall - offset(wall);
+  return new Date(wall - offset(first)).toISOString();
+}
+
 export async function siteStats(env: Env, fetcher: typeof fetch) {
   const property = env("GA4_PROPERTY_ID");
   const credentials = env("GA4_SERVICE_ACCOUNT");
@@ -81,6 +114,44 @@ export async function siteStats(env: Env, fetcher: typeof fetch) {
     return ((await response.json()).rows ?? []) as Row[];
   };
   const range = [{ startDate: "29daysAgo", endDate: "today" }];
+  // Latest visit and latest download click, with the property's time zone.
+  const lastResponse = await fetcher(
+    `https://analyticsdata.googleapis.com/v1beta/properties/${property}:runReport`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        dateRanges: range,
+        dimensions: [{ name: "eventName" }, { name: "dateHourMinute" }],
+        metrics: [{ name: "eventCount" }],
+        dimensionFilter: {
+          filter: {
+            fieldName: "eventName",
+            inListFilter: {
+              values: ["page_view", "download", "click", "play_video"],
+            },
+          },
+        },
+        orderBys: [
+          { dimension: { dimensionName: "dateHourMinute" }, desc: true },
+        ],
+        limit: 200,
+      }),
+    },
+  );
+  if (!lastResponse.ok) throw new Error(`ga4_latest_${lastResponse.status}`);
+  const lastBody = await lastResponse.json();
+  const timeZone: string = lastBody.metadata?.timeZone ?? "UTC";
+  const latestOf = (name: string) => {
+    const row = ((lastBody.rows ?? []) as Row[]).find(
+      (r) => r.dimensionValues?.[0]?.value === name,
+    );
+    const minute = row?.dimensionValues?.[1]?.value;
+    return minute ? zonedMinuteToIso(minute, timeZone) : null;
+  };
   const top = (dimension: string, metric = "activeUsers", limit = 8) =>
     call("runReport", {
       dateRanges: range,
@@ -160,6 +231,13 @@ export async function siteStats(env: Env, fetcher: typeof fetch) {
       page_views: t[3] ?? 0,
       avg_session_seconds: t[4] ?? 0,
       engagement_rate: t[5] ?? 0,
+    },
+    latest: {
+      visit: latestOf("page_view"),
+      download_click: latestOf("download"),
+      outbound_click: latestOf("click"),
+      video_play: latestOf("play_video"),
+      time_zone: timeZone,
     },
     realtime_visitors: Number(realtime[0]?.metricValues?.[0]?.value ?? 0),
     daily: daily.map((r) => {

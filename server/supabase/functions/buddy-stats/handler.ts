@@ -59,6 +59,29 @@ export function sessionDurations(
   return durations;
 }
 
+/** The most recent app session across installs: start, end and length in minutes. */
+export function latestSession(
+  minutesByUser: Map<string, number[]>,
+  gap: number,
+) {
+  let best: { start: number; end: number } | null = null;
+  for (const minutes of minutesByUser.values()) {
+    const sorted = [...minutes].sort((a, b) => a - b);
+    if (!sorted.length) continue;
+    const end = sorted[sorted.length - 1];
+    let start = end;
+    for (let i = sorted.length - 2; i >= 0 && start - sorted[i] <= gap; i--)
+      start = sorted[i];
+    if (!best || end > best.end) best = { start, end };
+  }
+  if (!best) return null;
+  return {
+    start: new Date(best.start * 60_000).toISOString(),
+    end: new Date((best.end + 59) * 60_000).toISOString(),
+    minutes: best.end - best.start + 60,
+  };
+}
+
 export function percentile(values: number[], p: number) {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -137,7 +160,12 @@ async function supabaseStats(sql: Sql) {
       (select count(distinct user_id) from tok where created_at > now() - interval '7 days') as active_7d,
       (select count(distinct user_id) from tok where created_at > now() - interval '30 days') as active_30d,
       (select count(*) from people where last_seen > now() - interval '24 hours') as seen_24h,
-      (select min(first_seen)::date::text from people) as tracked_since
+      (select min(first_seen)::date::text from people) as tracked_since,
+      (select max(last_seen) from people) as last_seen_at,
+      (select max(first_seen) from people) as last_install_at,
+      (select max(c.bucket) from public.buddy_ai_counters c
+        where c.scope like 'minute:%' and c.calls > 0
+          and substring(c.scope from 8) in (select user_id from people)) as last_ai_at
   `);
   const daily = await sql(`${ACTIVITY},
     days as (select generate_series(current_date - 29, current_date, interval '1 day')::date as day)
@@ -198,6 +226,7 @@ async function supabaseStats(sql: Sql) {
     const user = String(row.user_id);
     chains.set(user, [...(chains.get(user) ?? []), num(row.minute)]);
   }
+  const lastSession = latestSession(chains, REFRESH_GAP_MINUTES);
   const appSessions = sessionDurations(chains, REFRESH_GAP_MINUTES).map(
     (m) => m + 59,
   );
@@ -246,6 +275,12 @@ async function supabaseStats(sql: Sql) {
     active_7d: num(summary.active_7d),
     active_30d: num(summary.active_30d),
     seen_24h: num(summary.seen_24h),
+    latest: {
+      app_activity: iso(summary.last_seen_at),
+      ai_call: iso(summary.last_ai_at),
+      new_install: iso(summary.last_install_at),
+      session: lastSession,
+    },
     tracked_since: summary.tracked_since
       ? String(summary.tracked_since).slice(0, 10)
       : null,

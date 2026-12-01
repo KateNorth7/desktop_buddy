@@ -157,3 +157,31 @@ test("requests without the key get nothing, and only aggregates come back", asyn
   );
   assert.equal(foreign.headers.get("access-control-allow-origin"), null);
 });
+
+test("latest session and GA4 wall times resolve to exact moments", async () => {
+  const { latestSession } = await import("./handler.ts");
+  const { zonedMinuteToIso } = await import("./ga4.ts");
+  const session = latestSession(
+    new Map([
+      ["a", [1000, 1060, 1120]],
+      ["b", [500, 560]],
+    ]),
+    90,
+  );
+  assert.equal(session.minutes, 180);
+  assert.equal(session.start, new Date(1000 * 60000).toISOString());
+  assert.equal(latestSession(new Map(), 90), null);
+  assert.equal(
+    zonedMinuteToIso("202611251430", "Europe/London"),
+    "2026-11-25T14:30:00.000Z",
+  );
+  assert.equal(
+    zonedMinuteToIso("202607011430", "Europe/London"),
+    "2026-07-01T13:30:00.000Z",
+  );
+  assert.equal(
+    zonedMinuteToIso("202611251430", "America/Los_Angeles"),
+    "2026-11-25T22:30:00.000Z",
+  );
+  assert.equal(zonedMinuteToIso("bad", "UTC"), null);
+});
