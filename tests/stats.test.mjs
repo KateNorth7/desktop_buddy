@@ -80,20 +80,18 @@ test("tagged links and referrers stay readable and safe", async () => {
   assert.equal(referrerLabel("https://news.ycombinator.com/item?id=1"), "news.ycombinator.com/item");
 });
 
-test("the latest strip shows every source and marks an open session", async () => {
-  const { latestRows } = await import("../stats/model.mjs");
+test("each block names its latest event", async () => {
+  const { lastCaption, relativeTime } = await import("../stats/model.mjs");
   const now = Date.parse("2026-12-01T19:10:00Z");
-  const rows = latestRows(
-    {
-      users: { ok: true, data: { latest: { app_activity: "2026-12-01T19:02:13Z", ai_call: "2026-12-01T19:05:00Z", new_install: "2026-11-27T21:09:17Z", session: { start: "2026-12-01T19:02:00Z", end: "2026-12-01T20:01:00Z", minutes: 60 } } } },
-      downloads: { ok: true, data: { releases: [{ version: "0.52.2", published: "2026-11-28T00:47:51Z" }] } },
-      site: { ok: true, data: { configured: false } },
-    },
-    now,
-  );
-  assert.deepEqual(rows.map((r) => r.label), ["App activity", "AI call", "Session", "New install", "Website visit", "Download click", "Latest release"]);
-  assert.equal(rows[2].at, "2026-12-01T19:02:00Z");
-  assert.match(rows[2].note, /open now/);
-  assert.equal(rows[4].at, null);
-  assert.equal(rows[6].note, "v0.52.2");
+  const body = {
+    users: { ok: true, data: { latest: { app_activity: "2026-12-01T19:02:13Z", ai_call: "2026-12-01T19:05:00Z", new_install: "2026-11-27T21:09:17Z", session: { start: "2026-12-01T19:02:00Z", end: "2026-12-01T20:01:00Z", minutes: 60 } } } },
+    downloads: { ok: true, data: { releases: [{ version: "0.52.2", published: "2026-11-28T00:47:51Z" }] } },
+    site: { ok: true, data: { configured: false } },
+  };
+  assert.match(lastCaption("app", body, now, relativeTime), /^Last activity · .*8 min ago$/);
+  assert.match(lastCaption("session", body, now, relativeTime), /^Session open now · started/);
+  assert.match(lastCaption("download", body, now, relativeTime), /^Latest release v0\.52\.2 · /);
+  assert.equal(lastCaption("site", body, now, relativeTime), "Last visit · GA4 not connected");
+  assert.match(lastCaption("ai", body, now, relativeTime, true), /^Last · 1 Dec 2026, \d\d:05$/);
+  assert.match(lastCaption("session", body, now, relativeTime, true), /^Open now · since /);
 });

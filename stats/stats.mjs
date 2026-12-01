@@ -13,9 +13,8 @@ import {
   shortUrl,
   referrerLabel,
   taggedLink,
-  formatMoment,
-  latestRows,
-} from "./model.mjs?v=5";
+  lastCaption,
+} from "./model.mjs?v=7";
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -183,20 +182,10 @@ function render(body) {
   const users = body.users?.ok ? body.users.data : null;
   const downloads = body.downloads?.ok ? body.downloads.data : null;
 
-  // Latest events strip
+  // Last-event caption under every block, in the viewer's time zone.
   const now = Date.now();
-  $("latest").replaceChildren(
-    ...latestRows(body, now).map((row) => {
-      const li = el("li");
-      li.append(
-        text("span", row.label, { class: "cap" }),
-        text("strong", formatMoment(row.at)),
-        text("span", row.at ? `${relative(row.at)} · ${row.note}` : row.note, { class: "sub" }),
-      );
-      return li;
-    }),
-  );
-  $("latest-zone").textContent = `Your local time · ${Intl.DateTimeFormat().resolvedOptions().timeZone}`;
+  for (const node of document.querySelectorAll("[data-last]"))
+    node.textContent = lastCaption(node.dataset.last, body, now, relativeTime, node.classList.contains("short"));
 
   // Tiles
   if (users) {

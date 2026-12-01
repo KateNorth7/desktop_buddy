@@ -8,8 +8,8 @@
     <meta name="theme-color" content="#f3f3ef" />
     <title>sumi · Team stats</title>
     <link rel="icon" href="../assets/sumi.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./stats.css?v=7" />
-    <script type="module" src="./stats.mjs?v=8"></script>
+    <link rel="stylesheet" href="./stats.css?v=8" />
+    <script type="module" src="./stats.mjs?v=10"></script>
   </head>
   <body>
     <main class="board">
@@ -50,39 +50,36 @@
       <p class="loading" id="loading" hidden>Loading…</p>
 
       <div id="content" hidden>
-        <section class="latest" aria-label="Latest events">
-          <div class="latest-head">
-            <h2>Latest</h2>
-            <span class="since" id="latest-zone"></span>
-          </div>
-          <ol class="latest-list" id="latest"></ol>
-        </section>
-
         <section class="tiles" aria-label="Key numbers">
           <article class="tile">
             <span class="cap">Recently online</span>
             <strong id="k-recent">–</strong>
             <span class="sub" id="k-recent-sub"></span>
+            <span class="last short" data-last="ai"></span>
           </article>
           <article class="tile">
             <span class="cap">Active today</span>
             <strong id="k-today">–</strong>
             <span class="sub" id="k-today-sub"></span>
+            <span class="last short" data-last="app"></span>
           </article>
           <article class="tile">
             <span class="cap">Active · 7 days</span>
             <strong id="k-week">–</strong>
             <span class="sub" id="k-week-sub"></span>
+            <span class="last short" data-last="app"></span>
           </article>
           <article class="tile">
             <span class="cap">Installs</span>
             <strong id="k-people">–</strong>
             <span class="sub" id="k-people-sub"></span>
+            <span class="last short" data-last="install"></span>
           </article>
           <article class="tile">
             <span class="cap">Typical session</span>
             <strong id="k-session">–</strong>
             <span class="sub" id="k-session-sub"></span>
+            <span class="last short" data-last="session"></span>
           </article>
           <article class="tile">
             <span class="cap">Installers downloaded</span>
@@ -91,6 +88,7 @@
               <span><img src="../assets/microsoft-windows.svg" alt="Windows" width="18" height="18" /><strong id="k-win">–</strong></span>
             </div>
             <span class="sub" id="k-downloads-sub"></span>
+            <span class="last short" data-last="download"></span>
           </article>
         </section>
 
@@ -101,6 +99,7 @@
             <p>From the website to people who keep using sumi. Last 30 days for the site, all time for the rest.</p>
           </div>
           <ol class="funnel" id="funnel"></ol>
+          <p class="last" data-last="funnel"></p>
         </section>
 
         <div class="grid">
@@ -111,6 +110,7 @@
               <p>Distinct installs with the app open each day, last 30 days.</p>
             </div>
             <div class="chart" id="chart-active"></div>
+            <p class="last" data-last="app"></p>
           </section>
           <section class="panel">
             <div class="panel-head">
@@ -119,6 +119,7 @@
               <p>Hours with sumi open, all installs together, per day.</p>
             </div>
             <div class="chart" id="chart-hours"></div>
+            <p class="last" data-last="app"></p>
           </section>
         </div>
 
@@ -130,6 +131,7 @@
               <p>People calling sumi's AI each hour. Local time.</p>
             </div>
             <div class="chart" id="chart-hourly"></div>
+            <p class="last" data-last="ai"></p>
           </section>
           <section class="panel">
             <div class="panel-head">
@@ -138,6 +140,7 @@
               <p>How long sumi stays open, and how long people actively work with it.</p>
             </div>
             <dl class="facts" id="sessions"></dl>
+            <p class="last" data-last="session"></p>
           </section>
         </div>
 
@@ -148,6 +151,7 @@
             <p>Every install under a number, newest activity first. No names or IDs. "Open now" means the app refreshed its session within the last 75 minutes or called AI in the last 15.</p>
           </div>
           <div class="table-wrap"><table class="installs" id="installs"></table></div>
+          <p class="last" data-last="app"></p>
         </section>
 
         <section class="panel">
@@ -157,6 +161,7 @@
             <p>People by the week they started, and how many were back in each later week.</p>
           </div>
           <div class="table-wrap"><table class="cohorts" id="cohorts"></table></div>
+          <p class="last" data-last="app"></p>
         </section>
 
         <div class="grid">
@@ -172,6 +177,7 @@
             <dl class="facts" id="mac-facts"></dl>
             <div class="legend" id="mac-legend"></div>
             <div class="chart" id="chart-mac"></div>
+            <p class="last" data-last="download"></p>
           </section>
           <section class="panel platform">
             <div class="panel-head platform-head">
@@ -185,6 +191,7 @@
             <dl class="facts" id="win-facts"></dl>
             <div class="legend" id="win-legend"></div>
             <div class="chart" id="chart-win"></div>
+            <p class="last" data-last="download"></p>
           </section>
         </div>
 
@@ -214,6 +221,7 @@
               <button type="button" id="link-copy">Copy</button>
             </div>
           </div>
+          <p class="last" data-last="site"></p>
         </section>
 
         <section class="panel">
@@ -223,6 +231,7 @@
             <p>Built-in AI requests across all installs.</p>
           </div>
           <dl class="facts" id="ai"></dl>
+          <p class="last" data-last="ai"></p>
         </section>
 
         <footer class="method">

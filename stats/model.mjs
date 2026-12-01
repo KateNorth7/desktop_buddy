@@ -150,28 +150,45 @@ export function formatMoment(iso) {
   });
 }
 
-/** Latest-event rows for the strip at the top; missing values stay visible as "–". */
-export function latestRows(body, now) {
+/** The caption under a block naming its most recent event, e.g. "Last activity · 1 Dec 2026, 21:02 · 5 min ago". */
+export function lastCaption(key, body, now, relative, short = false) {
   const users = body.users?.ok ? body.users.data.latest : null;
   const site = body.site?.ok && body.site.data?.configured ? body.site.data.latest : null;
   const release = body.downloads?.ok ? body.downloads.data.releases[0] : null;
+  const when = (iso) => (iso ? `${formatMoment(iso)} · ${relative(iso, now)}` : "–");
   const session = users?.session ?? null;
-  const ongoing = session && Date.parse(session.end) > now;
-  return [
-    { label: "App activity", at: users?.app_activity ?? null, note: "session refresh" },
-    { label: "AI call", at: users?.ai_call ?? null, note: "last 48 h only" },
-    {
-      label: "Session",
-      at: session ? (ongoing ? session.start : session.end) : null,
-      note: session
-        ? ongoing
-          ? "open now, started"
-          : `ended, ${Math.max(1, Math.round(session.minutes / 60))} h long`
-        : "none in 30 days",
-    },
-    { label: "New install", at: users?.new_install ?? null, note: "first session" },
-    { label: "Website visit", at: site?.visit ?? null, note: site ? "GA4, up to a day late" : "GA4 not connected" },
-    { label: "Download click", at: site?.download_click ?? null, note: site ? "on the website" : "GA4 not connected" },
-    { label: "Latest release", at: release?.published ?? null, note: release ? `v${release.version}` : "GitHub unavailable" },
-  ];
+  if (short) {
+    const at = {
+      app: users?.app_activity,
+      ai: users?.ai_call,
+      install: users?.new_install,
+      download: release?.published,
+    }[key];
+    if (key === "session" && session)
+      return Date.parse(session.end) > now
+        ? `Open now · since ${formatMoment(session.start)}`
+        : `Last · ${formatMoment(session.end)}`;
+    return `Last · ${formatMoment(at)}`;
+  }
+  switch (key) {
+    case "app":
+      return `Last activity · ${when(users?.app_activity)}`;
+    case "ai":
+      return `Last AI call · ${when(users?.ai_call)}`;
+    case "install":
+      return `Last new install · ${when(users?.new_install)}`;
+    case "session":
+      if (!session) return "Last session · none in 30 days";
+      return Date.parse(session.end) > now
+        ? `Session open now · started ${when(session.start)}`
+        : `Last session ended · ${when(session.end)}`;
+    case "download":
+      return `Latest release v${release?.version ?? "–"} · ${when(release?.published)}${site ? ` · last download click ${formatMoment(site.download_click)}` : ""}`;
+    case "site":
+      return site ? `Last visit · ${when(site.visit)} · GA4 can lag up to a day` : "Last visit · GA4 not connected";
+    case "funnel":
+      return `Last visit ${site ? formatMoment(site.visit) : "–"} · last download click ${site ? formatMoment(site.download_click) : "–"} · last new install ${formatMoment(users?.new_install)}`;
+    default:
+      return "";
+  }
 }
