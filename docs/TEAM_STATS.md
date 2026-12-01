@@ -17,7 +17,7 @@ GA4: property `565611646` (stream `katenorth7.github.io/desktop_buddy`, account 
 
 Data start: installs and use 28 October 2026 (first anonymous session); downloads 6 November 2026 (first fork release, cumulative counters); website 23 November 2026 (GA4 on the site), consented visitors only from 24 November; recently online and AI sessions keep only the last 48 hours.
 
-The top strip shows the latest app activity, AI call, session, new install, website visit, download click and release, in the viewer's time zone. GA4 times are converted from the property's time zone (America/Los_Angeles); standard GA4 reports can lag up to a day. GitHub keeps download counts only, never download times.
+Every block ends with a caption naming its latest event (app activity, AI call, session, new install, website visit, download click or release) in the viewer's time zone. GA4 times are converted from the property's time zone (America/Los_Angeles); standard GA4 reports can lag up to a day. GitHub keeps download counts only, never download times.
 
 Not available without app changes: device model, operating system and exact session length. Per-user daily AI usage needs `buddy_ai_usage_daily` from `server/supabase/ai-gateway.sql`, which is not applied in production.
 
