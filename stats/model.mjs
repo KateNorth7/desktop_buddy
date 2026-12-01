@@ -137,3 +137,41 @@ export function taggedLink({ source, medium, campaign }) {
   const query = params.toString();
   return query ? `${SITE_URL}?${query}` : SITE_URL;
 }
+
+/** "1 Dec 2026, 19:02" in the viewer's own time zone. */
+export function formatMoment(iso) {
+  if (!iso) return "–";
+  return new Date(iso).toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** Latest-event rows for the strip at the top; missing values stay visible as "–". */
+export function latestRows(body, now) {
+  const users = body.users?.ok ? body.users.data.latest : null;
+  const site = body.site?.ok && body.site.data?.configured ? body.site.data.latest : null;
+  const release = body.downloads?.ok ? body.downloads.data.releases[0] : null;
+  const session = users?.session ?? null;
+  const ongoing = session && Date.parse(session.end) > now;
+  return [
+    { label: "App activity", at: users?.app_activity ?? null, note: "session refresh" },
+    { label: "AI call", at: users?.ai_call ?? null, note: "last 48 h only" },
+    {
+      label: "Session",
+      at: session ? (ongoing ? session.start : session.end) : null,
+      note: session
+        ? ongoing
+          ? "open now, started"
+          : `ended, ${Math.max(1, Math.round(session.minutes / 60))} h long`
+        : "none in 30 days",
+    },
+    { label: "New install", at: users?.new_install ?? null, note: "first session" },
+    { label: "Website visit", at: site?.visit ?? null, note: site ? "GA4, up to a day late" : "GA4 not connected" },
+    { label: "Download click", at: site?.download_click ?? null, note: site ? "on the website" : "GA4 not connected" },
+    { label: "Latest release", at: release?.published ?? null, note: release ? `v${release.version}` : "GitHub unavailable" },
+  ];
+}

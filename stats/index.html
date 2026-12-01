@@ -8,8 +8,8 @@
     <meta name="theme-color" content="#f3f3ef" />
     <title>sumi · Team stats</title>
     <link rel="icon" href="../assets/sumi.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./stats.css?v=6" />
-    <script type="module" src="./stats.mjs?v=7"></script>
+    <link rel="stylesheet" href="./stats.css?v=7" />
+    <script type="module" src="./stats.mjs?v=8"></script>
   </head>
   <body>
     <main class="board">
@@ -50,6 +50,14 @@
       <p class="loading" id="loading" hidden>Loading…</p>
 
       <div id="content" hidden>
+        <section class="latest" aria-label="Latest events">
+          <div class="latest-head">
+            <h2>Latest</h2>
+            <span class="since" id="latest-zone"></span>
+          </div>
+          <ol class="latest-list" id="latest"></ol>
+        </section>
+
         <section class="tiles" aria-label="Key numbers">
           <article class="tile">
             <span class="cap">Recently online</span>
