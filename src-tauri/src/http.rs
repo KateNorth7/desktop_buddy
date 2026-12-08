@@ -37,6 +37,34 @@ pub fn status_error(status: u16) -> String {
     format!("HTTP {status}: {advice}")
 }
 
+/// The gateway's own refusal for the rest of the UTC day, as opposed to a provider
+/// rate limit that it relays and that clears within moments.
+pub(crate) const BUILT_IN_ALLOWANCE: &str =
+    "HTTP 429: Built-in AI allowance is used up. Try later or use your own API keys.";
+
+/// Only the gateway's fixed `code` is inspected, or the fixed sentence sent by a
+/// gateway deployed before the code existed. Nothing from the reply is kept.
+fn allowance_reply(raw: &[u8]) -> bool {
+    let Ok(reply) = serde_json::from_slice::<Value>(raw) else {
+        return false;
+    };
+    let legacy = reply["error"]
+        .as_str()
+        .is_some_and(|error| error.starts_with("Built-in AI allowance reached"));
+    reply["code"] == "allowance" || (reply["code"].is_null() && legacy)
+}
+
+async fn built_in_allowance(mut response: reqwest::Response) -> bool {
+    let mut raw = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if raw.len() + chunk.len() > 1024 {
+            return false;
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    allowance_reply(&raw)
+}
+
 pub async fn post_json(
     client: &reqwest::Client,
     url: &str,
@@ -213,7 +241,14 @@ async fn post_json_with_timeout(
             }
             Ok(response) => {
                 let status = response.status();
-                last = status_error(status.as_u16());
+                last = if status.as_u16() == 429
+                    && key == crate::shared_ai::SHARED_CREDENTIAL
+                    && built_in_allowance(response).await
+                {
+                    BUILT_IN_ALLOWANCE.into()
+                } else {
+                    status_error(status.as_u16())
+                };
                 if !retry_transient || (status.as_u16() != 429 && !status.is_server_error()) {
                     return Err(last);
                 }
@@ -575,6 +610,25 @@ mod tests {
         .unwrap();
         assert_eq!(result["choices"][0]["message"]["content"], "{\"ok\":true}");
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+    #[test]
+    fn only_the_gateways_own_refusal_counts_as_a_used_up_allowance() {
+        for reply in [
+            r#"{"error":"Built-in AI allowance reached. Try later or use your own API keys.","code":"allowance"}"#,
+            r#"{"error":"Built-in AI allowance reached. Try later or use your own API keys."}"#,
+        ] {
+            assert!(allowance_reply(reply.as_bytes()));
+        }
+        for reply in [
+            r#"{"error":"Built-in AI is receiving requests too quickly. Wait a minute and try again.","code":"rate"}"#,
+            r#"{"error":"Built-in AI allowance reached.","code":"rate"}"#,
+            r#"{"error":"The selected AI service could not complete this request"}"#,
+            "not json",
+            "",
+        ] {
+            assert!(!allowance_reply(reply.as_bytes()));
+        }
+        assert!(BUILT_IN_ALLOWANCE.starts_with("HTTP 429"));
     }
     #[tokio::test]
     async fn planning_does_not_fail_over_rejected_keys_quota_or_invalid_responses() {

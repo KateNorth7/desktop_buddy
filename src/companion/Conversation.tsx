@@ -37,6 +37,7 @@ function chatError(error: unknown) {
   const local = [
     "Connect or replace the provider key in Settings → Integrations / AI, then retry.",
     "Check your provider access and credits in Settings, then retry.",
+    "Built-in AI reached today's limit and resets at 00:00 UTC. To continue now, choose Use my API keys in Settings → AI → Services → AI connection.",
     "sumi's provider is busy. Wait a moment and retry; your draft is kept.",
     "sumi's AI provider took too long to respond or could not be reached. Your message is saved. Check the chat and your goals before retrying.",
     "sumi's AI provider is temporarily unavailable. Your message is saved; try again in a moment.",
