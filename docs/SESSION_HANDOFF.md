@@ -1,5 +1,13 @@
 # sumi session handoff
 
+## 0.52.3 prepared: built-in AI 429 in chat — 8 December 2026
+
+Cause, read from the production counters at 18:48 UTC: the `budget` row held 29,991,093 of 30,000,000 units after 441 AI calls ($0.28 of the $1.00 budget); 7 December ended at 29,985,132 after 404 calls. Units are never settled and average about 68,000 per request, so the unit ceiling refused chat-sized requests while small ones still passed. Blocks, call limits and the dollar budget were not involved.
+
+`fix/built-in-ai-allowance-message` (from `e597c69`): the app shows a daily-limit message with the Use my API keys path instead of "provider is busy", and recognises the currently deployed gateway's reply; the SQL default ceiling is 250,000,000 and an idempotent update moves a deployment still on 30,000,000; the gateway and SQL name the refusing limit (`buddy_reserve_ai_checked`, log event `gateway_quota_rejected`, 429 `code`). Checks on this source: `cargo test --locked` 840 passed / 7 ignored, `cargo fmt --check` and `npm run lint:rust` clean; `npm test` 354 passed; `npm run lint`, `npm run build` clean; `npm run test:gateway` 13 passed. The SQL was not executed against a database.
+
+**Server not changed.** Production still has the 30,000,000 ceiling: the assistant's policy update was blocked by its permission check. The owner restores chat with `update public.buddy_ai_policy set budget_units_daily = 250000000 where id = true;` (the $1.00 daily cap stays). Production runs the 0.51.0-era SQL and function version 8: `buddy_ai_blocks`, `buddy_ai_usage_daily`, the per-user $0.40 cap and spike blocks from `ai-gateway.sql` were never applied. Applying the file now also turns those on; with no usage history the spike rule blocks any user above $0.20 for the rest of the UTC day, so decide that before applying the SQL and deploying the function. The 0.52.3 app does not depend on either.
+
 ## 0.52.2 published — 28 November 2026
 
 Published https://github.com/KateNorth7/desktop_buddy/releases/tag/v0.52.2 at 00:47 UTC, source `e445364`. Release run `46087353777` passed Windows x64, hosted Apple Silicon (`hosted_macos=true`), strict visual comparison and publication. Native reports: Windows 834 Rust tests passed / 8 skipped; macOS 838 passed / 7 skipped; both 354 frontend tests passed, both lint profiles and packaging passed. Public files verified once: latest is v0.52.2, 12 SHA256 entries match, Windows epoch-3 and macOS epoch-1 manifests carry signed 0.52.2, retained channels pass verification. The downloaded Mac ZIP contains sumi 0.52.2, arm64 only, minimum macOS 14.5, unchanged bundle identifier. Evidence is ignored under `.tools/release-0522-*` and `.tools/releases/0.52.2`. No installed user app was replaced or restarted.

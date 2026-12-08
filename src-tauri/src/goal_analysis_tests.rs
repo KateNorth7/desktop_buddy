@@ -332,6 +332,15 @@ fn chat_timeouts_are_not_reported_as_unreliable_answers_or_bad_keys() {
     assert!(user_error("chat", "HTTP 503: unavailable").contains("temporarily unavailable"));
 }
 
+#[test]
+fn a_used_up_built_in_allowance_is_not_reported_as_a_busy_provider() {
+    let allowance = user_error("chat", crate::http::BUILT_IN_ALLOWANCE);
+    assert!(allowance.contains("today's limit") && allowance.contains("Use my API keys"));
+    assert!(!allowance.contains("retry") && !allowance.contains("HTTP"));
+    let rate_limited = user_error("chat", &crate::http::status_error(429));
+    assert!(rate_limited.contains("provider is busy"));
+}
+
 #[tokio::test]
 async fn invalid_structured_answers_get_one_bounded_repair_without_changing_context() {
     let server = MockServer::start().await;

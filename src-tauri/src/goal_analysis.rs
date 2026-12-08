@@ -795,6 +795,8 @@ pub fn user_error(operation: &str, error: &str) -> String {
         "credentials"
     } else if error.contains("403") || error.contains("402") {
         "access"
+    } else if error.contains(crate::http::BUILT_IN_ALLOWANCE) {
+        "allowance"
     } else if error.contains("429") {
         "quota"
     } else if error.contains("timed out") || error.contains("could not be reached") {
@@ -834,6 +836,7 @@ pub fn user_error(operation: &str, error: &str) -> String {
     match kind {
         "credentials" => "Connect or replace the provider key in Settings → Integrations / AI, then retry.",
         "access" => "Check your provider access and credits in Settings, then retry.",
+        "allowance" => "Built-in AI reached today's limit and resets at 00:00 UTC. To continue now, choose Use my API keys in Settings → AI → Services → AI connection.",
         "quota" => "sumi's provider is busy. Wait a moment and retry; your draft is kept.",
         "network" => "sumi's AI provider took too long to respond or could not be reached. Your message is saved. Check the chat and your goals before retrying.",
         "provider" => "sumi's AI provider is temporarily unavailable. Your message is saved; try again in a moment.",

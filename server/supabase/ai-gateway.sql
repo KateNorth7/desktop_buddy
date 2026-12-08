@@ -4,9 +4,15 @@ create table if not exists public.buddy_ai_policy (
   enabled boolean not null default false,
   ai_daily integer not null default 3000 check (ai_daily between 1 and 100000),
   search_daily integer not null default 300 check (search_daily between 1 and 10000),
-  budget_units_daily bigint not null default 30000000 check (budget_units_daily > 0)
+  budget_units_daily bigint not null default 250000000 check (budget_units_daily > 0)
 );
 insert into public.buddy_ai_policy(id) values (true) on conflict do nothing;
+-- Units are never settled and a chat request reserves about 68,000 of them, so the
+-- original 30,000,000 ceiling refused chat after roughly 440 requests a day, long
+-- before the call and dollar limits. A deployment still on that default moves to a
+-- ceiling the 3,000-call limit reaches first; an owner's own value is kept.
+alter table public.buddy_ai_policy alter column budget_units_daily set default 250000000;
+update public.buddy_ai_policy set budget_units_daily = 250000000 where budget_units_daily = 30000000;
 -- Daily spend ceiling for everyone together, in micro-dollars (1,000,000 = $1.00).
 -- Estimates are reserved before each provider call and settled to the provider's
 -- reported usage afterwards; failed or timed-out requests keep their estimate.
@@ -82,8 +88,10 @@ grant select on public.buddy_ai_spend_by_user_day to service_role;
 revoke all on public.buddy_ai_counters from public, anon, authenticated;
 grant all on public.buddy_ai_counters to service_role;
 
-create or replace function public.buddy_reserve_ai(p_user uuid, p_route text, p_units bigint, p_microusd bigint)
-returns boolean language plpgsql security definer set search_path = '' as $$
+-- Returns 'ok' or the limit that refused the reservation, so a 429 can be explained
+-- from the gateway log without reading counters. Nothing is counted on a refusal.
+create or replace function public.buddy_reserve_ai_checked(p_user uuid, p_route text, p_units bigint, p_microusd bigint)
+returns text language plpgsql security definer set search_path = '' as $$
 declare
   t timestamptz := now();
   d timestamptz := date_trunc('day', t at time zone 'UTC') at time zone 'UTC';
@@ -94,38 +102,48 @@ declare
   per_user_limit integer;
 begin
   if p_user is null or p_route not in ('ai','search','health') or p_units < 0 or p_units > 400000
-     or p_microusd < 0 or p_microusd > 2000000 then return false; end if;
+     or p_microusd < 0 or p_microusd > 2000000 then return 'invalid'; end if;
   -- One short transaction serializes all reservations, including across Edge isolates.
   perform pg_advisory_xact_lock(1937075561, 20261028);
   select * into policy from public.buddy_ai_policy where id = true;
-  if not found or not policy.enabled then return false; end if;
+  if not found or not policy.enabled then return 'disabled'; end if;
   daily_limit := case p_route when 'ai' then policy.ai_daily when 'search' then policy.search_daily else 10000 end;
   per_user_limit := case p_route when 'ai' then 1000 when 'search' then 100 else 200 end;
   if exists(select 1 from public.buddy_ai_blocks b where b.user_id = p_user and b.blocked_until > t) then
-    return false;
+    return 'blocked';
   end if;
   insert into public.buddy_ai_counters(scope,bucket) values
     ('global:'||p_route,d),('user:'||p_user||':'||p_route,d),
     ('minute:'||p_user,m),('budget',d),('usd:'||p_user,d) on conflict do nothing;
   select * into counter from public.buddy_ai_counters where scope='global:'||p_route and bucket=d;
-  if counter.calls >= daily_limit then return false; end if;
+  if counter.calls >= daily_limit then return 'global_calls'; end if;
   select * into counter from public.buddy_ai_counters where scope='user:'||p_user||':'||p_route and bucket=d;
-  if counter.calls >= per_user_limit then return false; end if;
+  if counter.calls >= per_user_limit then return 'user_calls'; end if;
   select * into counter from public.buddy_ai_counters where scope='minute:'||p_user and bucket=m;
-  if counter.calls >= 30 then return false; end if;
+  if counter.calls >= 30 then return 'minute'; end if;
   select * into counter from public.buddy_ai_counters where scope='budget' and bucket=d;
-  if counter.units + p_units > policy.budget_units_daily then return false; end if;
-  if counter.microusd + p_microusd > policy.budget_microusd_daily then return false; end if;
+  if counter.units + p_units > policy.budget_units_daily then return 'units'; end if;
+  if counter.microusd + p_microusd > policy.budget_microusd_daily then return 'budget'; end if;
   select * into counter from public.buddy_ai_counters where scope='usd:'||p_user and bucket=d;
-  if counter.microusd + p_microusd > policy.user_microusd_daily then return false; end if;
+  if counter.microusd + p_microusd > policy.user_microusd_daily then return 'user_budget'; end if;
   update public.buddy_ai_counters set calls=calls+1 where
     (scope in ('global:'||p_route, 'user:'||p_user||':'||p_route) and bucket=d)
     or (scope='minute:'||p_user and bucket=m);
   update public.buddy_ai_counters set units=units+p_units, microusd=microusd+p_microusd where scope='budget' and bucket=d;
   update public.buddy_ai_counters set calls=calls+1, microusd=microusd+p_microusd where scope='usd:'||p_user and bucket=d;
   delete from public.buddy_ai_counters where bucket < t - interval '2 days';
-  return true;
+  return 'ok';
 end;
+$$;
+revoke all on function public.buddy_reserve_ai_checked(uuid,text,bigint,bigint) from public, anon, authenticated;
+grant execute on function public.buddy_reserve_ai_checked(uuid,text,bigint,bigint) to service_role;
+
+
+-- The gateway deployed before the refusal reason existed reserves through this
+-- signature. Keeping it lets the SQL be applied before that function is replaced.
+create or replace function public.buddy_reserve_ai(p_user uuid, p_route text, p_units bigint, p_microusd bigint)
+returns boolean language sql security definer set search_path = '' as $$
+  select public.buddy_reserve_ai_checked(p_user, p_route, p_units, p_microusd) = 'ok';
 $$;
 revoke all on function public.buddy_reserve_ai(uuid,text,bigint,bigint) from public, anon, authenticated;
 grant execute on function public.buddy_reserve_ai(uuid,text,bigint,bigint) to service_role;
