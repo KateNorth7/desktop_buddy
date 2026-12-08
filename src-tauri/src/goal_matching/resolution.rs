@@ -4,6 +4,17 @@ use crate::{commands::Inner, insights::Category, storage::Storage};
 struct ExplicitFocus {
     goal_id: i64,
     created_at: String,
+    /// When the user chose it. A focus stands for the local day it was set on; one saved
+    /// without this field predates the rule and has already outlived its day.
+    #[serde(default)]
+    focused_at: Option<String>,
+}
+/// Yesterday's focus says nothing about today's work: it lapses with the local day.
+fn focused_today(at: Option<&str>) -> bool {
+    at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .is_some_and(|at| {
+            at.with_timezone(&chrono::Local).date_naive() == chrono::Local::now().date_naive()
+        })
 }
 impl Storage {
     pub fn mark_explicit_focus(&self, id: i64) -> Result<(), String> {
@@ -27,6 +38,7 @@ impl Storage {
             &Some(ExplicitFocus {
                 goal_id: id,
                 created_at: goal.created_at,
+                focused_at: Some(chrono::Utc::now().to_rfc3339()),
             }),
         )
     }
@@ -34,7 +46,8 @@ impl Storage {
         let saved: Option<ExplicitFocus> = self.read_setting("explicit_focus_goal")?.flatten();
         let Some(saved) = saved else { return Ok(None) };
         let current = self.goal()?;
-        let valid = current.as_ref().is_some_and(|g| g.id == saved.goal_id)
+        let valid = focused_today(saved.focused_at.as_deref())
+            && current.as_ref().is_some_and(|g| g.id == saved.goal_id)
             && self.core_work_snapshot()?.goals.iter().any(|g| {
                 g.id == saved.goal_id && g.created_at == saved.created_at && g.status == "open"
             });

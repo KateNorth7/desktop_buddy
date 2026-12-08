@@ -248,6 +248,7 @@ mod tests {
             sample,
             revision: inner.privacy_revision,
             context_revision: inner.goal_matching.context_revision,
+            text_revision: inner.goal_matching.text_revision,
             mock: false,
         };
         finish(
@@ -255,7 +256,7 @@ mod tests {
             &job,
             Ok(MatchResult {
                 goal_id: Some(id),
-                confidence: 0.7,
+                confidence: 0.65,
                 reason: "Related work".into(),
                 same_task_trail: vec![],
             }),
@@ -295,7 +296,7 @@ mod tests {
     }
     #[test]
     fn confidence_bands_keep_medium_matches_unassigned_and_low_matches_silent() {
-        for confidence in [0.0, 0.599, 0.6, 0.799, 0.8, 1.0] {
+        for confidence in [0.0, 0.599, 0.6, 0.699, 0.7, 1.0] {
             let (state, ids) = setup(&["Atlas launch alpha", "Atlas launch beta"]);
             let mut inner = state.inner.lock().unwrap();
             let base = Instant::now();
@@ -310,14 +311,16 @@ mod tests {
             )
             .unwrap();
             let suggestion = finish(&mut inner, &job, Ok(result), base + AI_STABLE).unwrap();
-            assert_eq!(suggestion.is_some(), (0.6..0.8).contains(&confidence));
+            // Both goals are in today's plan: the planned bar applies.
+            let bar = PLANNED_ASSIGN_CONFIDENCE;
+            assert_eq!(suggestion.is_some(), (0.6..bar).contains(&confidence));
             assert_eq!(
                 inner.goal_matching.view.goal_id,
-                (confidence >= 0.8).then_some(ids[1])
+                (confidence >= bar).then_some(ids[1])
             );
             assert_eq!(
                 inner.storage.goal().unwrap().unwrap().id,
-                if confidence >= 0.8 { ids[1] } else { ids[0] }
+                if confidence >= bar { ids[1] } else { ids[0] }
             );
         }
     }

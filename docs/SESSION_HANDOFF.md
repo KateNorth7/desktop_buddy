@@ -1,5 +1,17 @@
 # sumi session handoff
 
+## Unreleased — attribution under focus, matcher bar, text changes — 8 December 2026
+
+Branch `fix/tracking-attribution-focus-and-threshold`, stacked on `fix/built-in-ai-allowance-message` (`47836a7`, 0.52.3 prepared, unpushed); not pushed, no version bump, release notes untouched. Read-only audit of the owner's installed `buddy.db` (20 November – 8 December): 42 of 518 recorded minutes reached a goal. 426 minutes were pending under an explicit focus set days earlier ("Apply to jobs on LinkedIn", focused 21–27 November: 444 minutes, none counted, no matcher call on 24–26 November). On 1 December without a focus the matcher made 52 calls and assigned none: 24 no goal, 11 below the bar (0.3–0.6), 17 discarded as `context_changed`.
+
+- **Focus is a prior, not a lock** (`goal_matching.rs` `observe_inner_at`, `due_inner`, `finish`, `context_current`; `goal_matching/resolution.rs`): `explicit_focus_goal` gains `focused_at` and lapses with the local day it was set on (a saved focus without it lapses at once; the goal stays the selected lane). A window the focused goal's words do not name is asked about; an answer for the focused goal counts at 0.7, another goal at 0.85 or higher is credited through the review ledger without `select_goal`, so focus, lane and timer do not move. No suggestion card under focus. Title-only browser windows are still not asked about under focus. `accept_context_match` (unified pass, unlisted-work classifier) still selects its goal and so still ends a focus.
+- **Matcher bar** `PLANNED_ASSIGN_CONFIDENCE` = `relevance::THRESHOLD` (0.7) for planned lanes and the focused goal; outside Today stays 0.85; `AUTO_ASSIGN_CONFIDENCE` (0.8) now only gates the unified pass. Candidates carry the bounded goal understanding (meaning, entities, targets); the prompt defines confidence as likelihood of work toward the goal, prefers the active or planned goal among several, and has an eighth example. Not measured against the real model: on the 1 December data no answer was 0.7 or higher, so the gain depends on the prompt and the understanding, not the bar alone.
+- **Text changes** (`observe_text`, `Runtime.text_revision`, `Job.text_revision`): a change of visible text no longer bumps `context_revision`; an answer landing after it counts as `model_carry`, is not cached and is re-asked after `REASK`.
+
+Still open from the audit: one Claude document key (`claude|879b…`) holds 41.7 learned minutes for an October goal and assigns every Claude window to it (profiles never decay); work outside the goal list has no destination; the production gateway ceiling (above).
+
+Evidence on this source: `cargo test --locked` 845 passed / 7 ignored (six new tests in `goal_matching/cascade_tests.rs`); `npm run lint:rust` 0 errors, 0 warnings; `cargo fmt --check` clean. Frontend untouched, so `npm test` and `npm run build` are reused from `47836a7`. Not done: Windows build, live run of an installed build, a real-model check of the new prompt.
+
 ## 0.52.3 prepared: built-in AI 429 in chat — 8 December 2026
 
 Cause, read from the production counters at 18:48 UTC: the `budget` row held 29,991,093 of 30,000,000 units after 441 AI calls ($0.28 of the $1.00 budget); 7 December ended at 29,985,132 after 404 calls. Units are never settled and average about 68,000 per request, so the unit ceiling refused chat-sized requests while small ones still passed. Blocks, call limits and the dollar budget were not involved.
