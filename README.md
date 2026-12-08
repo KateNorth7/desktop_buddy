@@ -97,7 +97,7 @@ Background collection is frequent, but **a collector tick is not an inference re
 
 ### Activity, memory and research boundaries
 
-Goal matching uses a cascade: explicit focus, deterministic app rules, local relevance, recent WorkContext, then model assistance for stable ambiguity. An explicit focus lasts for the local day it was set on and is confirmed per window by the model when the goal's own words do not name the window. Brief window switching should not trigger a new inference on every change. Progress records observed activity even when a goal cannot yet be matched, subject to tracking and privacy controls.
+Goal matching uses a cascade: explicit focus, deterministic app rules, local relevance, recent WorkContext, then model assistance for stable ambiguity. An explicit focus lasts for the local day it was set on and is confirmed per window by the model when the goal's own words do not name the window. Brief window switching should not trigger a new inference on every change. Progress records observed activity even when a goal cannot yet be matched, subject to tracking and privacy controls; unmatched work whose kind the episode review can name is shown as other activity, apart from time still waiting for a goal.
 
 Memory retrieval is deterministic and scoped by actual goal, step and conversation references. It uses type, pinned status, recency and relevance within a bounded context budget; it does not send the entire SQLite database to a model. Inferred personal patterns require repeated evidence. Explicit preferences take priority over inferred ones.
 

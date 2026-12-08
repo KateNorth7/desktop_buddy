@@ -552,13 +552,14 @@ pub fn collect(state: &AppState) -> Result<(), String> {
                             reason: attribution.reason.clone(),
                         }),
                     )?;
-                    // Confident AI, user and profile attributions teach the goal's lane
-                    // profile; keyword guesses never do.
+                    // Confident AI and user attributions teach the goal's lane profile.
+                    // Keyword guesses never do, and neither do the profile's own local
+                    // assignments: evidence that renews itself would never lapse.
                     let taught = !in_sumi
                         && attribution.goal_id.as_deref() == Some(goal.id.to_string().as_str())
                         && matches!(
                             inner.goal_matching.view.source.as_deref(),
-                            Some("model" | "model_carry" | "explicit_focus" | "learned_lane")
+                            Some("model" | "model_carry" | "explicit_focus")
                         );
                     if taught {
                         inner.storage.learn_lane_profile(

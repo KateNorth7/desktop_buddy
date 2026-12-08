@@ -8,7 +8,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Progress, trackingLine } from "./Progress";
-import { emptyCore, type CoreSnapshot, type ProgressPeriod } from "./types";
+import {
+  emptyCore,
+  type CoreSnapshot,
+  type DayProgress,
+  type ProgressPeriod,
+} from "./types";
 
 afterEach(cleanup);
 function fixture(): CoreSnapshot {
@@ -250,6 +255,53 @@ it("explains recorded time that has not reached a goal and why", () => {
   expect(screen.getByLabelText("Tracking status").textContent).toBe(
     "Recorded 1h 0m · 10m matched to goals · 50m waiting for a goal. Goal matching often waited for other AI checks.",
   );
+});
+
+it("shows named work outside the goal list apart from time still waiting", () => {
+  const day = (tracking: NonNullable<DayProgress["tracking"]>) => ({
+    day: "2026-12-08",
+    completed: [],
+    goals: [],
+    tracking,
+  });
+  expect(
+    trackingLine([
+      day({
+        recorded_seconds: 12600,
+        attributed_seconds: 1800,
+        waiting_seconds: 10800,
+        other_seconds: 4200,
+        activities: [
+          { code: "messages", seconds: 600 },
+          { code: "call", seconds: 3000 },
+          { code: "not_a_code", seconds: 600 },
+        ],
+        issue: "answered_no_goal",
+      }),
+      day({
+        recorded_seconds: 600,
+        attributed_seconds: 0,
+        waiting_seconds: 600,
+        other_seconds: 600,
+        activities: [{ code: "messages", seconds: 600 }],
+      }),
+    ]),
+  ).toBe(
+    "Recorded 3h 40m · 30m matched to goals · 1h 20m other activity (Calls, Messages) · 1h 50m waiting for a goal. The AI found no matching goal.",
+  );
+  // When every unmatched minute is named, nothing waits and no reason is given.
+  expect(
+    trackingLine([
+      day({
+        recorded_seconds: 600,
+        attributed_seconds: 0,
+        waiting_seconds: 600,
+        other_seconds: 600,
+        activities: [{ code: "research", seconds: 600 }],
+        issue: "answered_no_goal",
+      }),
+    ]),
+  ).toBe("Recorded 10m · 0m matched to goals · 10m other activity (Reading)");
 });
 
 it("hides the tracking line when nothing was recorded or an issue code is unknown", () => {

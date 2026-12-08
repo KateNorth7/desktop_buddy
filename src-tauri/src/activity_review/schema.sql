@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS review_contexts (
     proposed_title TEXT NOT NULL DEFAULT '',
     reason TEXT NOT NULL DEFAULT 'Not enough context to identify a goal',
     final_reviewed INTEGER NOT NULL DEFAULT 0,
+    activity TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(period_id,context_key)
 );
 CREATE TABLE IF NOT EXISTS review_intervals (

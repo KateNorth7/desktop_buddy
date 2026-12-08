@@ -184,6 +184,7 @@ fn the_benchmark_holds_twenty_near_misses_and_scores_like_the_app() {
                     index: i.parse().unwrap(),
                     goal_id: Some(*g),
                     confidence: 0.9,
+                    activity: None,
                 })
                 .collect(),
             outcomes: case

@@ -21,11 +21,33 @@ const trackingIssues: Record<string, string> = {
   answered_below_threshold: "The AI was not sure enough to assign it.",
 };
 
-/** Recorded time, the part that reached a goal, and why the rest is still waiting. */
+/** Kinds of work the episode review names when a window serves no listed goal. */
+const trackingActivities: Record<string, string> = {
+  messages: "Messages",
+  email: "Email",
+  call: "Calls",
+  coding: "Coding",
+  writing: "Writing",
+  design: "Design",
+  research: "Reading",
+  planning: "Planning",
+  admin: "Admin",
+  learning: "Learning",
+  shopping: "Shopping",
+  social: "Social media",
+  entertainment: "Entertainment",
+};
+
+/**
+ * Recorded time, the part that reached a goal, the part that is known work outside the
+ * goal list, and why the rest is still waiting.
+ */
 export function trackingLine(days: DayProgress[]): string | null {
   let recorded = 0;
   let attributed = 0;
   let waiting = 0;
+  let other = 0;
+  const kinds = new Map<string, number>();
   const issues = new Map<string, number>();
   for (const day of days) {
     const tracking = day.tracking;
@@ -33,6 +55,11 @@ export function trackingLine(days: DayProgress[]): string | null {
     recorded += tracking.recorded_seconds;
     attributed += tracking.attributed_seconds;
     waiting += tracking.waiting_seconds;
+    other += tracking.other_seconds ?? 0;
+    for (const activity of tracking.activities ?? []) {
+      const label = trackingActivities[activity.code];
+      if (label) kinds.set(label, (kinds.get(label) ?? 0) + activity.seconds);
+    }
     if (tracking.issue && tracking.waiting_seconds > 0)
       issues.set(
         tracking.issue,
@@ -44,9 +71,22 @@ export function trackingLine(days: DayProgress[]): string | null {
     `Recorded ${duration(recorded)}`,
     `${duration(attributed)} matched to goals`,
   ];
-  if (waiting > 0) parts.push(`${duration(waiting)} waiting for a goal`);
+  // Named time is part of the waiting total: it is shown as its own share, never twice.
+  other = Math.min(other, waiting);
+  const unexplained = waiting - other;
+  if (other > 0) {
+    const names = [...kinds.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([label]) => label);
+    parts.push(
+      `${duration(other)} other activity${names.length ? ` (${names.join(", ")})` : ""}`,
+    );
+  }
+  if (unexplained > 0)
+    parts.push(`${duration(unexplained)} waiting for a goal`);
   const issue = [...issues.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const reason = issue ? trackingIssues[issue] : undefined;
+  const reason = issue && unexplained > 0 ? trackingIssues[issue] : undefined;
   return `${parts.join(" · ")}${reason ? `. ${reason}` : ""}`;
 }
 

@@ -51,7 +51,12 @@ interface GoalTime {
 interface TrackingDay {
   recorded_seconds: number;
   attributed_seconds: number;
+  /** All recorded time no goal has received yet, named or not. */
   waiting_seconds: number;
+  /** The part of the waiting time whose kind of work is known though no goal lists it. */
+  other_seconds?: number;
+  /** The largest named kinds within `other_seconds`, as stable codes. */
+  activities?: Array<{ code: string; seconds: number }>;
   /** Stable code for the most frequent reason time stayed unassigned. */
   issue?: string | null;
 }

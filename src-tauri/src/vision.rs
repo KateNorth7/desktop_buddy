@@ -7,6 +7,8 @@ use serde_json::json;
 use std::time::Instant;
 use tauri::WebviewWindow;
 const MODEL: &str = crate::claude::DEFAULT_MODEL;
+/// Output limit of one goal-aware observation request.
+const OBSERVATION_MAX_TOKENS: u32 = 4096;
 #[derive(Default)]
 pub(crate) struct Runtime {
     pub(crate) last_capture: Option<Instant>,
@@ -362,7 +364,10 @@ pub(crate) async fn request_observation(
     for image in images {
         content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{image}")}}));
     }
-    let payload = json!({"model":model,"max_tokens":8192,"reasoning_effort":"low",
+    // The built-in gateway reserves allowance by the output limit, not by what is used.
+    // The observation schema bounds the answer to about 2,000 tokens; the rest is room
+    // for low-effort reasoning.
+    let payload = json!({"model":model,"max_tokens":OBSERVATION_MAX_TOKENS,"reasoning_effort":"low",
         "messages":[{"role":"system","content":format!("{system} Required JSON Schema: {schema}")},{"role":"user","content":content}],
         "response_format":{"type":"json_schema","json_schema":{"name":name,"strict":true,"schema":schema}}});
     crate::http::post_guarded_json(

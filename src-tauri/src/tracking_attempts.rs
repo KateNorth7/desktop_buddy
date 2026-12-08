@@ -28,14 +28,28 @@ fn safe(code: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
 }
-/// The most frequent reason time stayed unassigned on a day, for My progress.
+/// Unmatched time of one named kind, as an episode review code such as "call".
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct TrackingActivity {
+    pub code: String,
+    pub seconds: i64,
+}
+/// How a day's recorded time divides, and the most frequent reason part of it stayed
+/// unassigned, for My progress.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct TrackingDay {
     pub recorded_seconds: i64,
     pub attributed_seconds: i64,
+    /// All recorded time no goal has received yet, named or not.
     pub waiting_seconds: i64,
+    /// The part of the waiting time whose kind of work is known though no goal lists it.
+    pub other_seconds: i64,
+    /// The largest named kinds within `other_seconds`.
+    pub activities: Vec<TrackingActivity>,
     pub issue: Option<String>,
 }
+/// Named kinds reported per day.
+const TOP_ACTIVITIES: i64 = 3;
 /// Outcomes that explain why recorded time did not reach a goal.
 const ISSUES: &[&str] = &[
     "skipped_lane_busy",
@@ -114,7 +128,7 @@ impl Storage {
         let ready: bool = self
             .connection
             .query_row(
-                "SELECT COUNT(*)=2 FROM sqlite_master WHERE type='table' AND name IN ('review_intervals','tracking_attempts')",
+                "SELECT COUNT(*)=2 AND (SELECT COUNT(*) FROM pragma_table_info('review_contexts') WHERE name='activity')=1 FROM sqlite_master WHERE type='table' AND name IN ('review_intervals','tracking_attempts')",
                 [],
                 |r| r.get(0),
             )
@@ -129,6 +143,30 @@ impl Storage {
                 [day],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
+            .map_err(db)?;
+        const NAMED: &str = "FROM review_intervals i JOIN review_contexts c ON c.period_id=i.period_id AND c.context_key=i.context_key WHERE i.status='pending' AND c.activity<>'' AND date(i.started_at,'localtime')=?1";
+        let other: i64 = self
+            .connection
+            .query_row(
+                &format!("SELECT COALESCE(SUM(i.milliseconds),0) {NAMED}"),
+                [day],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        let activities = self
+            .connection
+            .prepare(&format!(
+                "SELECT c.activity,SUM(i.milliseconds)/1000 {NAMED} GROUP BY c.activity ORDER BY 2 DESC,1 LIMIT ?2"
+            ))
+            .map_err(db)?
+            .query_map(params![day, TOP_ACTIVITIES], |r| {
+                Ok(TrackingActivity {
+                    code: r.get(0)?,
+                    seconds: r.get(1)?,
+                })
+            })
+            .map_err(db)?
+            .collect::<Result<Vec<_>, _>>()
             .map_err(db)?;
         let issue = if waiting > 0 {
             let codes = ISSUES
@@ -151,6 +189,8 @@ impl Storage {
             recorded_seconds: recorded / 1000,
             attributed_seconds: attributed / 1000,
             waiting_seconds: waiting / 1000,
+            other_seconds: other / 1000,
+            activities,
             issue,
         })
     }
@@ -202,6 +242,27 @@ mod tests {
         );
     }
     #[test]
+    fn a_database_from_before_named_work_reads_empty_until_it_is_migrated() {
+        let s = storage();
+        let day = chrono::Local::now().date_naive().to_string();
+        s.connection
+            .execute_batch("ALTER TABLE review_contexts DROP COLUMN activity;")
+            .unwrap();
+        assert_eq!(s.tracking_day(&day).unwrap(), TrackingDay::default());
+        s.initialize_activity_review().unwrap();
+        s.initialize_activity_review().unwrap();
+        assert_eq!(s.tracking_day(&day).unwrap(), TrackingDay::default());
+        let added: i64 = s
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('review_contexts') WHERE name='activity'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(added, 1);
+    }
+    #[test]
     fn a_day_reports_recorded_attributed_waiting_and_the_main_issue() {
         let s = storage();
         let day = chrono::Local::now().date_naive().to_string();
@@ -240,5 +301,30 @@ mod tests {
         // Folded repeats count: three busy-lane skips outweigh one empty answer, and a
         // successful assignment is never reported as an issue.
         assert_eq!(today.issue.as_deref(), Some("skipped_lane_busy"));
+        assert_eq!((today.other_seconds, today.activities.len()), (0, 0));
+        // Naming one window's kind of work moves its time out of the unexplained part
+        // without assigning it; a code outside the fixed list is dropped.
+        let (period, key): (i64, String) = s
+            .connection
+            .query_row(
+                "SELECT period_id,context_key FROM review_intervals ORDER BY id LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        s.name_review_context(period, &key, "Chat with Sam")
+            .unwrap();
+        assert_eq!(s.tracking_day(&day).unwrap().other_seconds, 0);
+        s.name_review_context(period, &key, "call").unwrap();
+        let named = s.tracking_day(&day).unwrap();
+        assert_eq!(named.waiting_seconds, 20);
+        assert_eq!(named.other_seconds, 10);
+        assert_eq!(
+            named.activities,
+            vec![TrackingActivity {
+                code: "call".into(),
+                seconds: 10
+            }]
+        );
     }
 }
