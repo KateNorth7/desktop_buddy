@@ -140,6 +140,22 @@ impl Storage {
                 .execute_batch("ALTER TABLE review_evidence ADD COLUMN result_signal TEXT;")
                 .map_err(db)?;
         }
+        // Additive migration: the fixed code naming work that serves no listed goal.
+        let named: bool = self
+            .connection
+            .query_row(
+                "SELECT COUNT(*)>0 FROM pragma_table_info('review_contexts') WHERE name='activity'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        if !named {
+            self.connection
+                .execute_batch(
+                    "ALTER TABLE review_contexts ADD COLUMN activity TEXT NOT NULL DEFAULT '';",
+                )
+                .map_err(db)?;
+        }
         Ok(())
     }
     /// A failed review attempt: retried after five minutes, and after `MAX_REVIEW_FAILURES`

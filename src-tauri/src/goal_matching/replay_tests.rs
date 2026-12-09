@@ -197,6 +197,7 @@ fn replay(case: &Case) -> Replay {
                             index,
                             goal_id: goal,
                             confidence: if goal.is_some() { 0.9 } else { 0.2 },
+                            activity: None,
                         }
                     })
                     .collect::<Vec<_>>();

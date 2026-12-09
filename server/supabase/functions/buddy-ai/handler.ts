@@ -27,14 +27,24 @@ const PRICE: Record<
 const SEARCH_MICROUSD = 10000;
 // Reserved before a request: a conservative estimate settled to actual usage after it.
 const RESERVED_OUTPUT_TOKENS = 1536;
-const reply = (status: number, message: string) =>
-  Response.json(
-    { error: message },
-    {
-      status,
-      headers: { "Cache-Control": "no-store" },
-    },
-  );
+// Limits that can refuse a reservation; only these fixed names are ever logged.
+const REFUSALS = new Set([
+  "invalid",
+  "disabled",
+  "blocked",
+  "global_calls",
+  "user_calls",
+  "minute",
+  "units",
+  "budget",
+  "user_budget",
+]);
+/** `code` lets the app tell the gateway's own limits from a relayed provider status. */
+const reply = (status: number, message: string, code?: string) =>
+  Response.json(code ? { error: message, code } : { error: message }, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
 async function bounded(
   response: Response | Request,
   limit: number,
@@ -366,7 +376,7 @@ export function createGateway(dependencies: Dependencies) {
         }
       }
       stage = "quota";
-      const reserved = await rpc("buddy_reserve_ai", {
+      const reserved = await rpc("buddy_reserve_ai_checked", {
         p_user: user.id,
         p_route: quotaRoute,
         p_units: reservation.units,
@@ -374,11 +384,29 @@ export function createGateway(dependencies: Dependencies) {
       });
       if (!reserved.ok)
         return reply(503, "Built-in AI is temporarily unavailable");
-      if (JSON.parse(await bounded(reserved, 1000)) !== true)
-        return reply(
-          429,
-          "Built-in AI allowance reached. Try later or use your own API keys.",
+      const verdict = JSON.parse(await bounded(reserved, 1000));
+      if (verdict !== "ok") {
+        const reason = REFUSALS.has(verdict) ? verdict : "unknown";
+        console.warn(
+          JSON.stringify({
+            event: "gateway_quota_rejected",
+            service: quotaRoute,
+            reason,
+          }),
         );
+        // The per-minute limit clears by itself; every other limit lasts the UTC day.
+        return reason === "minute"
+          ? reply(
+              429,
+              "Built-in AI is receiving requests too quickly. Wait a minute and try again.",
+              "rate",
+            )
+          : reply(
+              429,
+              "Built-in AI allowance reached. Try later or use your own API keys.",
+              "allowance",
+            );
+      }
       stage = "provider";
       const response = await request(route.url, {
         method: route.method,

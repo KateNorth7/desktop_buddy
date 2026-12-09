@@ -47,7 +47,7 @@ const usage = {
 };
 function fixture({
   authorized = true,
-  reserved = true,
+  reserved = "ok",
   providerStatus = 200,
   settleStatus = 200,
   recordStatus = 200,
@@ -74,7 +74,8 @@ function fixture({
         { id: user, role: "authenticated" },
         { status: authorized ? 200 : 401 },
       );
-    if (url.endsWith("/rpc/buddy_reserve_ai")) return Response.json(reserved);
+    if (url.endsWith("/rpc/buddy_reserve_ai_checked"))
+      return Response.json(reserved);
     if (url.endsWith("/rpc/buddy_settle_ai"))
       return Response.json(true, { status: settleStatus });
     if (url.endsWith("/rpc/buddy_record_ai_usage"))
@@ -122,7 +123,7 @@ test("a verified user is billed atomically before a fixed upstream request and s
   assert.equal(calls.length, 5);
   assert.equal(
     calls[1].url,
-    "https://project.supabase.co/rest/v1/rpc/buddy_reserve_ai",
+    "https://project.supabase.co/rest/v1/rpc/buddy_reserve_ai_checked",
   );
   const reservation = JSON.parse(calls[1].options.body);
   assert.equal(reservation.p_user, user);
@@ -181,10 +182,40 @@ test("missing or invalid auth never reaches quota or provider", async () => {
   assert.equal((await f.handler(request())).status, 401);
   assert.equal(f.calls.length, 1);
 });
-test("exhausted budgets fail closed without upstream calls", async () => {
-  const f = fixture({ reserved: false });
-  assert.equal((await f.handler(request())).status, 429);
-  assert.equal(f.calls.length, 2);
+test("exhausted budgets fail closed without upstream calls and name the kind of limit", async () => {
+  for (const [reserved, code] of [
+    ["units", "allowance"],
+    ["budget", "allowance"],
+    ["user_budget", "allowance"],
+    ["blocked", "allowance"],
+    ["minute", "rate"],
+    // Anything except the exact word "ok" is a refusal, including the old boolean.
+    [true, "allowance"],
+    [false, "allowance"],
+    ["private detail", "allowance"],
+  ]) {
+    const f = fixture({ reserved });
+    const warnings = [];
+    const warn = console.warn;
+    console.warn = (line) => warnings.push(line);
+    let response;
+    try {
+      response = await f.handler(request());
+    } finally {
+      console.warn = warn;
+    }
+    assert.equal(response.status, 429);
+    assert.equal((await response.json()).code, code);
+    assert.equal(f.calls.length, 2);
+    assert.deepEqual(JSON.parse(warnings[0]), {
+      event: "gateway_quota_rejected",
+      service: "ai",
+      reason:
+        typeof reserved === "string" && reserved !== "private detail"
+          ? reserved
+          : "unknown",
+    });
+  }
 });
 test("web search runs through the same route with a bounded tool and the search quota", async () => {
   const f = fixture();

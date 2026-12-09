@@ -110,6 +110,7 @@ fn window(index: usize, goal: Option<i64>, confidence: f64) -> WindowAnswer {
         index,
         goal_id: goal,
         confidence,
+        activity: None,
     }
 }
 fn achieved(goal: i64, evidence: Vec<usize>, confidence: f64) -> OutcomeAnswer {
@@ -379,6 +380,69 @@ fn substantial_unlisted_work_is_offered_as_a_new_goal() {
     finish(&mut i, &job, Ok(answer), base).unwrap();
     assert_eq!(codes(&i), vec!["episode_reviewed", "proposal_queued"]);
     assert_eq!(i.storage.relevant_seconds(ids[0], None).unwrap(), 0);
+}
+
+#[test]
+fn work_outside_every_goal_is_named_with_a_fixed_code_and_stays_unassigned() {
+    let (state, ids) = setup(&["Sort out the interview"]);
+    let mut i = state.inner.lock().unwrap();
+    let base = Instant::now();
+    record(
+        &i,
+        "Slack",
+        "Team standup",
+        "2026-11-10T09:00:00Z",
+        240,
+        None,
+    );
+    record(
+        &i,
+        "Mail",
+        "Interview availability",
+        "2026-11-10T09:05:00Z",
+        90,
+        None,
+    );
+    let job = claim(&mut i, base, at("2026-11-10T09:10:00Z"))
+        .unwrap()
+        .unwrap();
+    let named = |index, goal, confidence, code: &str| WindowAnswer {
+        activity: Some(code.into()),
+        ..window(index, goal, confidence)
+    };
+    // The model's own wording is never accepted in place of a listed code.
+    let free = Answer {
+        windows: vec![named(0, None, 0.2, "Standup with Sam")],
+        outcomes: vec![],
+        new_goal: None,
+    };
+    assert!(validate(&job, &free).is_err());
+    let answer = Answer {
+        // A window linked to a goal is attributed; a code sent with it is ignored.
+        windows: vec![
+            named(0, None, 0.2, "call"),
+            named(1, Some(ids[0]), 0.9, "email"),
+        ],
+        outcomes: vec![],
+        new_goal: None,
+    };
+    finish(&mut i, &job, Ok(answer), base).unwrap();
+    let day = at("2026-11-10T09:00:00Z")
+        .with_timezone(&chrono::Local)
+        .date_naive()
+        .to_string();
+    let today = i.storage.tracking_day(&day).unwrap();
+    assert_eq!(today.attributed_seconds, 90);
+    assert_eq!(today.waiting_seconds, 240);
+    assert_eq!(today.other_seconds, 240);
+    assert_eq!(today.activities.len(), 1);
+    assert_eq!(today.activities[0].code, "call");
+    assert!(
+        schema()["properties"]["windows"]["items"]["properties"]["activity"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::Null)
+    );
 }
 
 #[test]

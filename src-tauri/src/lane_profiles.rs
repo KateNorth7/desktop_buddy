@@ -4,6 +4,13 @@
 //! document assigns the next visit locally: no cloud call, and no dependence on the AI
 //! budget. Values are the sanitized hostname or the hashed document identity the
 //! collector already keeps; titles and text are never stored here.
+//!
+//! A profile describes recent work, not a permanent rule: evidence no independent source
+//! has confirmed for `PROFILE_TTL_DAYS` no longer counts, and a profile's own local
+//! assignments never renew it. A document identity that covers nearly all of an
+//! application's recorded time (an assistant or chat window whose every conversation
+//! shares it) says which application is open, not which work, so it neither assigns nor
+//! hints.
 use crate::{models::ActivitySnapshot, storage::Storage};
 use rusqlite::params;
 
@@ -15,6 +22,12 @@ pub(crate) const DOMINANCE: f64 = 0.8;
 pub(crate) const MIN_SOURCE_CONFIDENCE: f64 = 0.8;
 /// Confidence of a local assignment made from a dominant profile.
 pub(crate) const LEARNED_CONFIDENCE: f64 = 0.9;
+/// Evidence older than this no longer describes what a site or document is used for.
+pub(crate) const PROFILE_TTL_DAYS: i64 = 14;
+/// Recorded time in an application before one window identity can be judged its only one.
+const SHARED_MIN_MS: i64 = 1_800_000;
+/// Share of an application's recent recorded time one identity must hold to be judged so.
+const SHARED_SHARE: f64 = 0.8;
 
 pub(crate) struct LaneMatch {
     pub goal_id: i64,
@@ -44,6 +57,9 @@ fn keys(a: &ActivitySnapshot) -> Vec<(&'static str, String)> {
     }
     Vec::new()
 }
+fn cutoff() -> String {
+    (chrono::Utc::now() - chrono::Duration::days(PROFILE_TTL_DAYS)).to_rfc3339()
+}
 fn noun(kind: &str) -> &'static str {
     if kind == "domain" {
         "site"
@@ -68,7 +84,8 @@ impl Storage {
         }
         let now = chrono::Utc::now().to_rfc3339();
         for (kind, value) in keys(a) {
-            self.connection.execute("INSERT INTO goal_lane_profiles(goal_id,kind,value,milliseconds,last_seen) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(goal_id,kind,value) DO UPDATE SET milliseconds=milliseconds+excluded.milliseconds,last_seen=excluded.last_seen",params![goal,kind,value,milliseconds,now]).map_err(db)?;
+            // Lapsed evidence is replaced, not added to: only recent work counts.
+            self.connection.execute("INSERT INTO goal_lane_profiles(goal_id,kind,value,milliseconds,last_seen) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(goal_id,kind,value) DO UPDATE SET milliseconds=CASE WHEN julianday(last_seen)<julianday(?6) THEN excluded.milliseconds ELSE milliseconds+excluded.milliseconds END,last_seen=excluded.last_seen",params![goal,kind,value,milliseconds,now,cutoff()]).map_err(db)?;
         }
         Ok(())
     }
@@ -85,13 +102,30 @@ impl Storage {
         Ok(())
     }
     fn profile_rows(&self, kind: &str, value: &str) -> Result<Vec<(i64, i64)>, String> {
-        let mut q = self.connection.prepare("SELECT goal_id,milliseconds FROM goal_lane_profiles WHERE kind=?1 AND value=?2 AND milliseconds>0 ORDER BY milliseconds DESC,goal_id").map_err(db)?;
+        let mut q = self.connection.prepare("SELECT goal_id,milliseconds FROM goal_lane_profiles WHERE kind=?1 AND value=?2 AND milliseconds>0 AND julianday(last_seen)>=julianday(?3) ORDER BY milliseconds DESC,goal_id").map_err(db)?;
         let rows = q
-            .query_map(params![kind, value], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map(params![kind, value, cutoff()], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .map_err(db)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db)?;
         Ok(rows)
+    }
+    /// Whether this window's identity holds nearly all of its application's recent recorded
+    /// time. Such an identity is the application's, shared by everything done in it.
+    fn shared_identity(&self, a: &ActivitySnapshot) -> Result<bool, String> {
+        let prefix = format!("{}:", crate::activity_review::context_key(a));
+        let (total, own): (i64, i64) = self.connection.query_row("SELECT COALESCE(SUM(milliseconds),0),COALESCE(SUM(CASE WHEN substr(context_key,1,length(?2))=?2 THEN milliseconds ELSE 0 END),0) FROM review_intervals WHERE app=?1 AND julianday(started_at)>=julianday(?3)",params![a.process_name.to_lowercase(),prefix,cutoff()],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db)?;
+        Ok(total >= SHARED_MIN_MS && own as f64 >= SHARED_SHARE * total as f64)
+    }
+    /// The sample's key, unless it is a document identity its whole application shares.
+    fn telling_keys(&self, a: &ActivitySnapshot) -> Result<Vec<(&'static str, String)>, String> {
+        let mut found = keys(a);
+        if found.iter().any(|k| k.0 == "document") && self.shared_identity(a)? {
+            found.clear();
+        }
+        Ok(found)
     }
     /// Among the candidate goals, the one whose profile dominates this sample's site or
     /// document. Evidence held by any other goal, candidate or not, counts against dominance.
@@ -100,7 +134,7 @@ impl Storage {
         a: &ActivitySnapshot,
         candidates: &[i64],
     ) -> Result<Option<LaneMatch>, String> {
-        for (kind, value) in keys(a) {
+        for (kind, value) in self.telling_keys(a)? {
             let rows = self.profile_rows(kind, &value)?;
             let total: i64 = rows.iter().map(|r| r.1).sum();
             let Some(best) = rows.iter().find(|r| candidates.contains(&r.0)) else {
@@ -122,7 +156,7 @@ impl Storage {
     /// matcher to weigh, never an assignment on its own.
     pub(crate) fn learned_lane_hints(&self, a: &ActivitySnapshot) -> Result<Vec<i64>, String> {
         let mut goals = Vec::new();
-        for (kind, value) in keys(a) {
+        for (kind, value) in self.telling_keys(a)? {
             for (goal, _) in self.profile_rows(kind, &value)? {
                 if !goals.contains(&goal) {
                     goals.push(goal);
@@ -197,6 +231,85 @@ mod tests {
         assert!(s.learned_lane_match(&loreal, &[b]).unwrap().is_none());
         s.learn_lane_profile(b, &loreal, 300_000, 0.9).unwrap();
         assert!(s.learned_lane_match(&loreal, &[a]).unwrap().is_none());
+    }
+    /// Recorded review time for a window, as the collector would have stored it.
+    fn recorded(s: &Storage, a: &ActivitySnapshot, minutes: i64, hours_ago: i64) {
+        s.connection.execute("INSERT OR IGNORE INTO review_periods(id,day,starts_at,ends_at) VALUES(1,'2026-01-01','2026-01-01T00:00:00+00:00','2026-01-02T00:00:00+00:00')",[]).unwrap();
+        let key = format!("{}:0", crate::activity_review::context_key(a));
+        let base = chrono::Utc::now() - chrono::Duration::hours(hours_ago);
+        for i in 0..minutes * 4 {
+            let start = base + chrono::Duration::seconds(i * 15);
+            let end = start + chrono::Duration::seconds(15);
+            s.connection.execute("INSERT INTO review_intervals(period_id,context_key,started_at,ended_at,milliseconds,app,title,status,reason) VALUES(1,?1,?2,?3,15000,?4,'','pending','')",params![key,start.to_rfc3339(),end.to_rfc3339(),a.process_name.to_lowercase()]).unwrap();
+        }
+    }
+    #[test]
+    fn evidence_lapses_unless_an_independent_source_confirms_it_again() {
+        let (s, a, b) = store();
+        let loreal = site("careers.loreal.com");
+        s.learn_lane_profile(a, &loreal, 400_000, 0.9).unwrap();
+        assert!(s.learned_lane_match(&loreal, &[a, b]).unwrap().is_some());
+        let old = (chrono::Utc::now() - chrono::Duration::days(PROFILE_TTL_DAYS + 1)).to_rfc3339();
+        s.connection
+            .execute("UPDATE goal_lane_profiles SET last_seen=?1", [&old])
+            .unwrap();
+        assert!(s.learned_lane_match(&loreal, &[a, b]).unwrap().is_none());
+        assert!(s.learned_lane_hints(&loreal).unwrap().is_empty());
+        // Fresh evidence starts over: the lapsed minutes are not carried along.
+        s.learn_lane_profile(a, &loreal, 60_000, 0.9).unwrap();
+        let kept: i64 = s
+            .connection
+            .query_row("SELECT milliseconds FROM goal_lane_profiles", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, 60_000);
+        assert!(s.learned_lane_match(&loreal, &[a, b]).unwrap().is_none());
+        assert_eq!(s.learned_lane_hints(&loreal).unwrap(), vec![a]);
+        // Lapsed evidence held by another goal no longer counts against dominance.
+        s.learn_lane_profile(b, &loreal, 600_000, 0.9).unwrap();
+        s.connection
+            .execute(
+                "UPDATE goal_lane_profiles SET last_seen=?1 WHERE goal_id=?2",
+                params![old, b],
+            )
+            .unwrap();
+        s.learn_lane_profile(a, &loreal, 300_000, 0.9).unwrap();
+        assert_eq!(
+            s.learned_lane_match(&loreal, &[a, b])
+                .unwrap()
+                .unwrap()
+                .goal_id,
+            a
+        );
+    }
+    #[test]
+    fn an_identity_shared_by_a_whole_application_neither_assigns_nor_hints() {
+        let (s, a, b) = store();
+        let chat = document("claude", "abc123");
+        s.learn_lane_profile(b, &chat, 400_000, 0.9).unwrap();
+        // Under half an hour of recorded use is too little to judge the application by.
+        recorded(&s, &chat, 20, 30);
+        assert!(s.learned_lane_match(&chat, &[a, b]).unwrap().is_some());
+        // One identity now holds all of the application's time: it names the app, not the work.
+        recorded(&s, &chat, 20, 20);
+        assert!(s.learned_lane_match(&chat, &[a, b]).unwrap().is_none());
+        assert!(s.learned_lane_hints(&chat).unwrap().is_empty());
+        // Other documents in the same application make the identity tell them apart again.
+        recorded(&s, &document("claude", "other"), 15, 10);
+        assert_eq!(
+            s.learned_lane_match(&chat, &[a, b])
+                .unwrap()
+                .unwrap()
+                .goal_id,
+            b
+        );
+        assert_eq!(s.learned_lane_hints(&chat).unwrap(), vec![b]);
+        // A site is never judged this way: its address already tells pages apart.
+        let loreal = site("careers.loreal.com");
+        s.learn_lane_profile(a, &loreal, 400_000, 0.9).unwrap();
+        recorded(&s, &loreal, 40, 5);
+        assert!(s.learned_lane_match(&loreal, &[a, b]).unwrap().is_some());
     }
     #[test]
     fn documents_teach_per_application_and_title_only_windows_teach_nothing() {

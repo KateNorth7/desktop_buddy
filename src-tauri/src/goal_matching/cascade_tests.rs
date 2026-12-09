@@ -84,11 +84,182 @@ fn explicit_focus_wins_without_inflating_other_goal_activity() {
     let a = sample("Vega budget workbook");
     observe_inner_at(&mut i, &a, true, Instant::now()).unwrap();
     assert_eq!(i.goal_matching.view.goal_id, Some(ids[0]));
-    assert!(!due_inner(&i, Instant::now() + AI_STABLE));
+    // Focus is intent, not evidence: nothing counts yet, and the matcher is asked.
+    assert!(due_inner(&i, Instant::now() + AI_STABLE));
     assert_eq!(attribution(&i, &a).unwrap().confidence, 0.);
     let view = work_state::compute(&i).unwrap();
     assert_eq!(view.active_goal_id, Some(ids[0]));
     assert_eq!(view.state, State::Drifting);
+}
+fn answer(id: Option<i64>, confidence: f64) -> Result<MatchResult, String> {
+    Ok(MatchResult {
+        goal_id: id,
+        confidence,
+        reason: "Visible work".into(),
+        same_task_trail: vec![],
+    })
+}
+#[test]
+fn the_matcher_confirms_focused_work_in_a_window_the_goal_words_do_not_name() {
+    let (state, ids) = setup(&["Orion launch", "Vega budget"]);
+    let mut i = state.inner.lock().unwrap();
+    i.storage.mark_explicit_focus(ids[0]).unwrap();
+    let base = Instant::now();
+    let a = sample("Meet - Weekly sync");
+    feed(&mut i, &a, base, 0, 33);
+    assert_eq!(attribution(&i, &a).unwrap().confidence, 0.);
+    let at = base + Duration::from_secs(33);
+    let job = claim(&mut i, at).unwrap().expect("asked under focus");
+    // Supporting work for the focused goal counts at the planned bar.
+    finish(&mut i, &job, answer(Some(ids[0]), 0.75), at).unwrap();
+    feed(&mut i, &a, base, 36, 45);
+    let matched = attribution(&i, &a).unwrap();
+    assert_eq!(
+        matched.goal_id.as_deref(),
+        Some(ids[0].to_string().as_str())
+    );
+    assert_eq!(matched.confidence, 0.75);
+    assert_eq!(i.storage.explicit_focus().unwrap(), Some(ids[0]));
+    // The answer is cached for the window: no second question.
+    assert!(!due_inner(&i, base + Duration::from_secs(200)));
+}
+#[test]
+fn a_detour_under_focus_is_credited_to_its_goal_without_moving_the_lane() {
+    for (confidence, credited) in [(0.9, true), (0.8, false)] {
+        let (state, ids) = setup(&["Orion launch", "Vega budget"]);
+        let mut i = state.inner.lock().unwrap();
+        i.storage.mark_explicit_focus(ids[0]).unwrap();
+        let base = Instant::now();
+        let a = sample("Quarterly numbers");
+        feed(&mut i, &a, base, 0, 33);
+        let at = base + Duration::from_secs(33);
+        let job = claim(&mut i, at).unwrap().expect("asked under focus");
+        let suggestion = finish(&mut i, &job, answer(Some(ids[1]), confidence), at).unwrap();
+        // A focused user is never asked about another goal.
+        assert!(suggestion.is_none());
+        feed(&mut i, &a, base, 36, 45);
+        let matched = attribution(&i, &a).unwrap();
+        if credited {
+            assert_eq!(
+                matched.goal_id.as_deref(),
+                Some(ids[1].to_string().as_str())
+            );
+            assert_eq!(matched.confidence, confidence);
+        } else {
+            // Leaving the user's stated intent needs clear evidence: the window stays pending.
+            assert_eq!(matched.confidence, 0., "{confidence}");
+        }
+        // Either way the focus and the selected lane are the user's.
+        assert_eq!(i.storage.explicit_focus().unwrap(), Some(ids[0]));
+        assert_eq!(i.storage.goal().unwrap().unwrap().id, ids[0]);
+        assert_eq!(
+            work_state::compute(&i).unwrap().active_goal_id,
+            Some(ids[0])
+        );
+    }
+}
+#[test]
+fn a_focus_lapses_with_the_local_day_it_was_set_on() {
+    let (state, ids) = setup(&["Orion launch", "Vega budget"]);
+    let i = state.inner.lock().unwrap();
+    let created = i
+        .storage
+        .core_work_snapshot()
+        .unwrap()
+        .goals
+        .into_iter()
+        .find(|g| g.id == ids[0])
+        .unwrap()
+        .created_at;
+    let save = |focused_at: Option<String>| {
+        let mut focus = json!({"goal_id": ids[0], "created_at": created});
+        if let Some(at) = focused_at {
+            focus["focused_at"] = json!(at);
+        }
+        i.storage
+            .write_setting("explicit_focus_goal", &Some(focus))
+            .unwrap();
+    };
+    save(Some(chrono::Utc::now().to_rfc3339()));
+    assert_eq!(i.storage.explicit_focus().unwrap(), Some(ids[0]));
+    save(Some(
+        (chrono::Utc::now() - chrono::Duration::hours(26)).to_rfc3339(),
+    ));
+    assert!(i.storage.explicit_focus().unwrap().is_none());
+    // A focus saved before the rule existed carries no time and has outlived its day.
+    save(None);
+    assert!(i.storage.explicit_focus().unwrap().is_none());
+    // The lapsed focus is forgotten, while the goal stays the selected lane.
+    assert_eq!(i.storage.goal().unwrap().unwrap().id, ids[0]);
+}
+#[test]
+fn an_answer_that_lands_after_the_text_changed_still_counts_and_is_confirmed_again() {
+    let (state, ids) = setup(&["Orion launch", "Vega budget"]);
+    let mut i = state.inner.lock().unwrap();
+    let base = Instant::now();
+    let a = sample("Meet - Weekly sync");
+    feed(&mut i, &a, base, 0, 33);
+    observe_text(&mut i, &a, "Agenda: Vega budget review");
+    let at = base + Duration::from_secs(33);
+    let job = claim(&mut i, at).unwrap().unwrap();
+    // A live call: captions move on while the request is in flight.
+    observe_text(&mut i, &a, "Agenda: Vega budget review. Next: forecasts");
+    finish(&mut i, &job, answer(Some(ids[1]), 0.9), at).unwrap();
+    assert_eq!(i.goal_matching.view.goal_id, Some(ids[1]));
+    assert_eq!(i.goal_matching.view.source.as_deref(), Some("model_carry"));
+    assert_eq!(attribution(&i, &a).unwrap().confidence, 0.9);
+    // Not final: nothing is cached, and the same window is asked again after the debounce.
+    assert!(i.goal_matching.cache.is_empty());
+    feed(&mut i, &a, base, 36, 126);
+    assert!(!due_inner(&i, at + Duration::from_secs(60)));
+    assert!(due_inner(&i, at + REASK));
+}
+#[test]
+fn a_saved_understanding_reaches_the_matcher_bounded() {
+    let (state, ids) = setup(&["Orion launch", "Vega budget"]);
+    let i = state.inner.lock().unwrap();
+    let goal = i
+        .storage
+        .core_work_snapshot()
+        .unwrap()
+        .goals
+        .into_iter()
+        .find(|g| g.id == ids[0])
+        .unwrap();
+    i.storage
+        .save_goal_understanding(&crate::goal_understanding::GoalUnderstanding {
+            goal_id: ids[0],
+            plan_revision: goal.plan.revision,
+            meaning: "m".repeat(400),
+            outcomes: vec!["A launch date agreed".into()],
+            entities: (0..9).map(|n| format!("Orion team {n}")).collect(),
+            targets: vec!["x".repeat(200), " ".into()],
+            kind: None,
+            uncertainty: 0.2,
+            provenance: vec!["goal_text".into()],
+            updated_at: chrono::Utc::now().to_rfc3339(),
+            input_fingerprint: crate::goal_understanding::fingerprint(&goal),
+        })
+        .unwrap();
+    let goals = candidates(&i, &sample("Anything")).unwrap();
+    let orion = goals
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == json!(ids[0]))
+        .unwrap();
+    assert_eq!(orion["meaning"].as_str().unwrap().chars().count(), 200);
+    assert_eq!(orion["entities"].as_array().unwrap().len(), 5);
+    assert_eq!(orion["targets"], json!(["x".repeat(80)]));
+    // Outcomes are hypotheses about the result, not evidence about a window.
+    assert!(orion.get("outcomes").is_none());
+    let vega = goals
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == json!(ids[1]))
+        .unwrap();
+    assert!(vega.get("meaning").is_none());
 }
 #[test]
 fn explicit_focus_keeps_the_chosen_lane_but_generic_activity_remains_pending() {

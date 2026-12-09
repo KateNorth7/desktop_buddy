@@ -14,6 +14,25 @@ impl Storage {
     }
     /// Reuse the collector's already measured interval, including when no goal is
     /// selected. Retries and overlapping observations cannot inflate totals.
+    /// Names the kind of work a window showed when no goal lists it, as one of the episode
+    /// review's fixed codes. Anything else is dropped.
+    pub(crate) fn name_review_context(
+        &self,
+        period: i64,
+        key: &str,
+        code: &str,
+    ) -> Result<(), String> {
+        if !crate::episode_review::ACTIVITIES.contains(&code) {
+            return Ok(());
+        }
+        self.connection
+            .execute(
+                "UPDATE review_contexts SET activity=?1 WHERE period_id=?2 AND context_key=?3",
+                params![code, period, key],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
     pub(crate) fn record_review_interval(
         &self,
         interval: &UsageInterval,
